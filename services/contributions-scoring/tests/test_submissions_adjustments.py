@@ -94,3 +94,34 @@ def test_ugl_adjust_scoped_to_led_group(repo, ugl):
     with pytest.raises(ForbiddenError):
         svc.adjust({"memberId": "m-alex", "groupId": "g-other", "delta": 5,
                     "reason": "x", "memberName": "Alex"}, principal=ugl)
+
+
+def test_ugl_adjust_member_of_led_group_allowed(repo, ugl):
+    repo.upsert_membership("m-alex", "g-serverless", joined_at="2026-01-01T00:00:00Z")
+    svc = AdjustmentService(repo)
+    entry = svc.adjust({"memberId": "m-alex", "groupId": "g-serverless", "delta": 5,
+                        "reason": "x", "memberName": "Alex"}, principal=ugl)
+    assert entry["points"] == 5 and entry["memberId"] == "m-alex"
+
+
+def test_ugl_cannot_adjust_member_outside_led_group(repo, ugl):
+    # IDOR: UGL names their own led group but targets a member of another group.
+    repo.upsert_membership("m-victim", "g-other", joined_at="2026-01-01T00:00:00Z")
+    svc = AdjustmentService(repo)
+    with pytest.raises(ForbiddenError):
+        svc.adjust({"memberId": "m-victim", "groupId": "g-serverless", "delta": 100000,
+                    "reason": "x", "memberName": "Victim"}, principal=ugl)
+    assert repo.list_member_ledger("m-victim") == []
+
+
+def test_ugl_cannot_adjust_unknown_or_inactive_member(repo, ugl):
+    svc = AdjustmentService(repo)
+    body = {"memberId": "m-ghost", "groupId": "g-serverless", "delta": 5,
+            "reason": "x", "memberName": "Ghost"}
+    with pytest.raises(ForbiddenError):  # no membership record at all
+        svc.adjust(body, principal=ugl)
+    repo.upsert_membership("m-ghost", "g-serverless", joined_at="2026-01-01T00:00:00Z",
+                           active=False)
+    with pytest.raises(ForbiddenError):  # membership present but inactive
+        svc.adjust(body, principal=ugl)
+    assert repo.list_member_ledger("m-ghost") == []

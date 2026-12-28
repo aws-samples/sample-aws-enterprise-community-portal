@@ -34,12 +34,27 @@ class AdjustmentService:
             return
         raise ForbiddenError()
 
+    def _require_member_of_led_group(self, principal, member_id: str, group_id: str) -> None:
+        """A UGL may only adjust members of the group they lead (BR-A5).
+
+        `_authorize` only proves the caller leads the caller-supplied groupId; the
+        caller-supplied memberId must also be a current member of that group, or a
+        UGL could write to any member's ledger by naming their own group (IDOR).
+        Checked against the local membership projection (DL12/B3)."""
+        if principal.role != ROLE_UGL:
+            return
+        for m in self._repo.list_member_groups(member_id):
+            if m.get("groupId") == group_id and m.get("active", True) is not False:
+                return
+        raise ForbiddenError()
+
     # ---- Path 1: free delta (quarter-selectable, DL20) ----------------------
 
     def adjust(self, body: dict, *, principal) -> dict:
         member_id = require_str(body.get("memberId", ""), "memberId", max_len=128)
         group_id = require_str(body.get("groupId", ""), "groupId", max_len=128)
         self._authorize(principal, group_id)
+        self._require_member_of_led_group(principal, member_id, group_id)
         delta = require_int(body.get("delta"), "delta", minimum=-100000, maximum=100000)
         require(delta != 0, "delta", "must be non-zero")
         reason = require_str(body.get("reason", ""), "reason", max_len=1000)
